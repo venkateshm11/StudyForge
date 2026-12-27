@@ -203,7 +203,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0 lg:pl-60">
         {/* Mobile Compact Top Header */}
-        <header className="lg:hidden sticky top-0 z-20 flex items-center justify-between px-4 py-3 bg-[var(--bg-sidebar)] border-b border-[var(--border-subtle)] pt-safe">
+        <header className="lg:hidden sticky top-0 z-20 flex items-center justify-between px-4 pb-3 pt-safe bg-[var(--bg-sidebar)] border-b border-[var(--border-subtle)]">
           <div className="flex items-center gap-2 min-w-0">
             <div className="h-7 w-7 rounded-[4px] bg-[#191B20] border border-[#D9A65B] flex items-center justify-center shrink-0">
               <span className="font-mono font-bold text-[#D9A65B] text-sm">F</span>
