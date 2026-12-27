@@ -36,7 +36,6 @@ import {
   DAILY_XP_TIERS,
   LEVEL_DEFINITIONS,
   MILESTONE_XP_RULES,
-  buildDefaultPersonalRewards,
   type AchievementDefinition,
 } from '../lib/constants';
 import type { PersonalReward } from '../types/models';
@@ -81,37 +80,11 @@ export const RewardsPage: React.FC = () => {
   const [cost, setCost] = useState('200');
   const [savingReward, setSavingReward] = useState(false);
   const [redeemingId, setRedeemingId] = useState<string | null>(null);
-  const [loadingPresets, setLoadingPresets] = useState(false);
 
   const unlockedMap = useMemo(
     () => new Map(achievements.map((a) => [a.achievementId, a])),
     [achievements]
   );
-
-  const presetsToSync = useMemo(() => {
-    const existingMap = new Map(rewards.map((r) => [r.id, r]));
-    return buildDefaultPersonalRewards(profile?.uid ?? '').filter((p) => {
-      const existing = existingMap.get(p.id);
-      return !existing || existing.cost !== p.cost;
-    });
-  }, [rewards, profile?.uid]);
-
-  const handleSyncPresets = async () => {
-    if (presetsToSync.length === 0) return;
-    setLoadingPresets(true);
-    try {
-      for (const preset of presetsToSync) {
-        await upsertPersonalReward(preset, true);
-      }
-      pushToast({
-        title: `Synced ${presetsToSync.length} reward preset${presetsToSync.length === 1 ? '' : 's'}`,
-        description: 'Added new items and applied updated XP prices.',
-        tone: 'success',
-      });
-    } finally {
-      setLoadingPresets(false);
-    }
-  };
 
   const handleCreateReward = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -388,23 +361,10 @@ export const RewardsPage: React.FC = () => {
             <div className="text-xs text-[var(--text-secondary)]">
               Create meaningful personal treats and spend only XP earned through verified study.
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {presetsToSync.length > 0 && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  loading={loadingPresets}
-                  onClick={handleSyncPresets}
-                >
-                  <Gift className="h-4 w-4 text-[#D9A65B]" />
-                  Update Shop Presets ({presetsToSync.length})
-                </Button>
-              )}
-              <Button variant="primary" size="sm" onClick={() => setRewardModalOpen(true)}>
-                <Plus className="h-4 w-4" />
-                Add Personal Reward
-              </Button>
-            </div>
+            <Button variant="primary" size="sm" onClick={() => setRewardModalOpen(true)}>
+              <Plus className="h-4 w-4" />
+              Add Personal Reward
+            </Button>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
