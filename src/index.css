@@ -1,0 +1,205 @@
+@import "tailwindcss";
+
+@theme {
+  /* Warm Premium Solid Palette */
+  --color-bg-main: #191B20;
+  --color-bg-sidebar: #22252A;
+  --color-bg-panel: #292D33;
+  --color-bg-elevated: #31363E;
+  --color-bg-input: #1E2126;
+
+  --color-text-primary: #F3F0E9;
+  --color-text-secondary: #A7A9AF;
+  --color-text-muted: #767A84;
+
+  --color-accent: #D9A65B;
+  --color-accent-hover: #E3B36C;
+  --color-accent-deep: #B5843D;
+  --color-accent-soft: #3B3124;
+
+  --color-success: #5F9A76;
+  --color-success-soft: #223229;
+  --color-danger: #B85C5C;
+  --color-danger-soft: #362222;
+  --color-warning: #C9914C;
+  --color-warning-soft: #362B1E;
+  --color-info: #6B8EA8;
+  --color-info-soft: #222D36;
+
+  --color-border-subtle: #353941;
+  --color-border-strong: #454A54;
+
+  --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-serif: "Instrument Serif", Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+}
+
+:root {
+  color-scheme: dark;
+  --bg-main: #191B20;
+  --bg-sidebar: #22252A;
+  --bg-panel: #292D33;
+  --bg-elevated: #31363E;
+  --bg-input: #1E2126;
+  --text-primary: #F3F0E9;
+  --text-secondary: #A7A9AF;
+  --text-muted: #767A84;
+  --accent: #D9A65B;
+  --border-subtle: #353941;
+  --border-strong: #454A54;
+}
+
+/* Optional Warm Light Mode preference (strictly solid opaque surfaces) */
+:root[data-theme="warm-light"] {
+  color-scheme: light;
+  --bg-main: #F4F0E8;
+  --bg-sidebar: #EAE4D8;
+  --bg-panel: #FFFFFF;
+  --bg-elevated: #EFECE5;
+  --bg-input: #F7F4EE;
+  --text-primary: #1F1E1C;
+  --text-secondary: #5A5751;
+  --text-muted: #7E7A72;
+  --accent: #B37E2E;
+  --border-subtle: #DCD5C7;
+  --border-strong: #C5BCA9;
+}
+
+html,
+body {
+  background-color: var(--bg-main);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  min-height: 100%;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Tabular numerals for all timer/stats readouts */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Clean custom scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) var(--bg-main);
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--bg-main);
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--border-strong);
+  border-radius: 4px;
+  border: 2px solid var(--bg-main);
+}
+
+/* Purposeful subtle animations */
+@keyframes sf-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes sf-scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes sf-gold-pulse {
+  0%, 100% {
+    border-color: #D9A65B;
+  }
+  50% {
+    border-color: #8F6C36;
+  }
+}
+
+@keyframes sf-lid-open {
+  0% {
+    transform: translateY(0) rotate(0deg);
+  }
+  100% {
+    transform: translateY(-18px) rotate(-14deg);
+  }
+}
+
+.animate-sf-fade-in {
+  animation: sf-fade-in 180ms ease-out forwards;
+}
+
+.animate-sf-scale-in {
+  animation: sf-scale-in 200ms ease-out forwards;
+}
+
+.animate-sf-border-pulse {
+  animation: sf-gold-pulse 2.2s ease-in-out infinite;
+}
+
+.animate-sf-lid-open {
+  animation: sf-lid-open 480ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  transform-origin: left bottom;
+}
+
+/* Native <dialog> styling — strictly opaque, no blur */
+dialog.sf-dialog {
+  background-color: var(--bg-panel);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 0;
+  max-width: min(560px, calc(100vw - 24px));
+  width: 100%;
+  margin: auto;
+}
+
+dialog.sf-dialog::backdrop {
+  background-color: rgba(14, 15, 18, 0.82);
+}
+
+dialog.sf-dialog[open] {
+  animation: sf-scale-in 160ms ease-out;
+}
+
+/* Safe area padding helpers for mobile PWA */
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: max(0px, env(safe-area-inset-top));
+}
+
+/* Reduced motion support */
+@media (prefers-reduced-motion: reduce) {
+  .animate-sf-fade-in,
+  .animate-sf-scale-in,
+  .animate-sf-border-pulse,
+  .animate-sf-lid-open,
+  dialog.sf-dialog[open] {
+    animation: none !important;
+  }
+}

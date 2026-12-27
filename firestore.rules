@@ -1,0 +1,871 @@
+rules_version = '2';
+
+// =============================================================================
+// STUDYFORGE — Cloud Firestore Security Rules (Prototype v2)
+// =============================================================================
+//
+// SECURITY ARCHITECTURE & TRUST BOUNDARY NOTICE:
+// - Single-user personal study discipline PWA designed for the Firebase Spark
+//   (free) plan with NO Cloud Functions or trusted backend server.
+// - All user data is strictly isolated under `/users/{uid}` and bound to
+//   `request.auth != null && request.auth.uid == uid`.
+// - Immutable ledger collections (`rewardTransactions`, `rewardRedemptions`,
+//   `achievements`) allow read and create only (no update/delete).
+// - CLIENT-SIDE TRUST BOUNDARY (Spark Plan): Without server-side Cloud
+//   Functions, Firestore Security Rules cannot independently verify timer
+//   authenticity, genuine focus effort, streak calculations, or XP earning
+//   eligibility. Rules enforce strict ownership, schema, type, range, and
+//   append-only ledger constraints, but an authenticated user controlling
+//   their own client could theoretically fabricate their own study records or
+//   earn transactions within the allowed numeric bounds.
+// - Offline-first note: Subcollection rules intentionally do not run an extra
+//   parent `exists(/users/{uid})` read to preserve offline-first sync queue
+//   ordering and stay within Spark read quotas.
+// - Review, test with the Firestore Emulator / Rules Unit Testing, and harden
+//   further before any multi-user or production rollout.
+//
+// =============================================================================
+// Assumed Data Model
+// =============================================================================
+//
+// Document: /users/{uid}
+//   - uid: string (optional, immutable if set, must match {uid})
+//   - email: string (optional, valid email format, <= 254 chars)
+//   - displayName: string (optional, 1..100 chars)
+//   - examTargets: list<string> (optional, <= 20 items)
+//   - timezone: string (required, 1..64 chars)
+//   - createdAt: timestamp | int (optional, immutable if set)
+//   - updatedAt: timestamp | int (required)
+//   Delete: forbidden.
+//
+// Document: /users/{uid}/settings/general
+//   - dailyTargetMinutes: int (required, 60..1080)
+//   - focusMinutes: int (required, 5..180)
+//   - breakMinutes: int (required, 1..60)
+//   - defaultMode: string (required, 'pomodoro' | 'continuous')
+//   - timezone: string (required, 1..64 chars)
+//   - theme: string (required, 'warm-dark' | 'warm-light')
+//   - strictMode: bool (required)
+//   - updatedAt: timestamp | int (required)
+//   Delete: forbidden.
+//
+// Document: /users/{uid}/settings/rewardSettings
+//   - xpBalance: int (required, 0..10000000, must equal totalXpEarned - totalXpSpent)
+//   - totalXpEarned: int (required, 0..10000000)
+//   - totalXpSpent: int (required, 0..10000000, <= totalXpEarned)
+//   - claimedChestDates: list<YYYY-MM-DD> (required, <= 2000 items)
+//   - updatedAt: timestamp | int (required)
+//   Delete: forbidden.
+//
+// Collection: /users/{uid}/subjects/{subjectId}
+//   - id: string (optional, immutable if set, == subjectId)
+//   - userId: string (required, immutable, == uid)
+//   - name: string (required, 1..80 chars)
+//   - shortName: string (optional, 1..30 chars)
+//   - dailyTargetMinutes: int (required, 0..720)
+//   - color: string (required, hex color #RGB/#RRGGBB/#RRGGBBAA)
+//   - archived: bool (required)
+//   - order: int (required, 0..1000)
+//   - createdAt: timestamp | int (optional, immutable if set)
+//   - updatedAt: timestamp | int (optional)
+//   Delete: allowed by owner (for backup/restore hygiene).
+//
+// Collection: /users/{uid}/sessions/{sessionId}
+//   - id: string (optional, immutable if set, == sessionId)
+//   - userId: string (required, immutable, == uid)
+//   - subjectId: string (required, 1..100 chars)
+//   - topic: string (optional, 0..200 chars)
+//   - scheduleBlockId: string | null (optional, 1..120 chars if string)
+//   - mode: string (required, 'pomodoro' | 'continuous')
+//   - startTime: number (required, > 0; immutable once completed)
+//   - endTime: number | null (optional, >= startTime if number)
+//   - pauseIntervals: list (required, <= 500 items)
+//   - focusedSeconds: int (required, 0..86400)
+//   - breakSeconds: int (optional, 0..86400)
+//   - status: string (required, 'running' | 'paused' | 'completed' | 'cancelled' | 'interrupted')
+//   - dateKeys: list<YYYY-MM-DD> (required, <= 10 items)
+//   - dateSegments: map (required, <= 10 entries)
+//   - notes: string (optional, 0..4000 chars)
+//   - reconciled: bool (optional)
+//   - auditTrail: list (optional; required non-shrinking list when updating completed session, <= 200)
+//   - createdAt: timestamp | int (optional, immutable if set)
+//   - updatedAt: timestamp | int (optional)
+//   Delete: forbidden (preserves study history).
+//
+// Document: /users/{uid}/activeSession/current
+//   - sessionId: string (required, 1..120 chars)
+//   - userId: string (required, immutable, == uid)
+//   - subjectId: string (required, 1..100 chars)
+//   - topic: string (optional, 0..200 chars)
+//   - scheduleBlockId: string | null (optional, 1..120 chars if string)
+//   - mode: string (required, 'pomodoro' | 'continuous')
+//   - pomodoroFocusMinutes: int (required, 5..180)
+//   - pomodoroBreakMinutes: int (required, 1..60)
+//   - phase: string (required, 'focus' | 'break')
+//   - phaseStartedAt: number (required, > 0)
+//   - phasePausedAt: number | null (optional, >= 0 if number)
+//   - phasePausedAccumulatedMs: number (required, >= 0)
+//   - sessionStartTime: number (required, > 0)
+//   - pauseIntervals: list (required, <= 500 items)
+//   - completedBreakSeconds: int (required, 0..86400)
+//   - completedPomodoros: int (required, 0..100)
+//   - lastHeartbeatAt: number (required, > 0)
+//   - status: string (required, 'running' | 'paused')
+//   - notes: string (optional, 0..4000 chars)
+//   - updatedAt: timestamp | int (required)
+//   Delete: allowed by owner (cleared when session ends).
+//
+// Collection: /users/{uid}/dailyStats/{dateId} (dateId: YYYY-MM-DD)
+//   - id: string (optional, immutable if set, == dateId)
+//   - userId: string (required, immutable, == uid)
+//   - dateKey: string (required, immutable, == dateId)
+//   - focusedSeconds: int (required, 0..86400)
+//   - targetMinutes: int (required, 60..1080)
+//   - status: string (required, 'achieved' | 'missed' | 'inactive')
+//   - sessionCount: int (required, 0..500)
+//   - distractionCount: int (required, 0..500)
+//   - subjectSeconds: map (required, <= 100 entries)
+//   - updatedAt: timestamp | int (optional)
+//   Delete: forbidden.
+//
+// Collection: /users/{uid}/schedules/{scheduleId}
+//   - id: string (optional, immutable if set, == scheduleId)
+//   - userId: string (required, immutable, == uid)
+//   - subjectId: string (required, 1..100 chars)
+//   - title: string (required, 1..120 chars)
+//   - dateKey: YYYY-MM-DD (optional)
+//   - startMinutes: int (required, 0..1439)
+//   - endMinutes: int (required, 1..1440, > startMinutes)
+//   - originalStartMinutes: int (optional, 0..1439)
+//   - originalEndMinutes: int (optional, 1..1440, > originalStartMinutes if both set)
+//   - originalDateKey: YYYY-MM-DD (optional)
+//   - recurring: bool (required)
+//   - recurringTemplateId: string | null (optional, 1..120 chars if string)
+//   - status: string (required, 'upcoming' | 'in_progress' | 'completed' | 'missed' | 'rescheduled')
+//   - completedSessionIds: list<string> (optional, <= 100 items)
+//   - notes: string (optional, 0..2000 chars)
+//   - createdAt: timestamp | int (optional, immutable if set)
+//   - updatedAt: timestamp | int (optional)
+//   Delete: allowed by owner.
+//
+// Collection: /users/{uid}/distractions/{distractionId}
+//   - id: string (optional, immutable if set, == distractionId)
+//   - userId: string (required, immutable, == uid)
+//   - category: string (required, 1..60 chars)
+//   - dateKey: YYYY-MM-DD (required)
+//   - occurredAt: number (required, > 0)
+//   - durationMinutes: int (required, 0..720)
+//   - note: string (optional, 0..1000 chars)
+//   - createdAt: timestamp | int (optional, immutable if set)
+//   Delete: allowed by owner.
+//
+// Collection: /users/{uid}/reviews/{dateId} (dateId: YYYY-MM-DD)
+//   - id: string (optional, immutable if set, == dateId)
+//   - userId: string (required, immutable, == uid)
+//   - dateKey: string (required, immutable, == dateId)
+//   - accomplished: string (required, 0..2000 chars)
+//   - timeWasted: string (required, 0..2000 chars)
+//   - improveTomorrow: string (required, 0..2000 chars)
+//   - verifiedFocusedSeconds: int (optional, 0..86400)
+//   - targetMinutes: int (optional, 60..1080)
+//   - targetStatus: string (optional, 'achieved' | 'missed' | 'inactive')
+//   - distractionCount: int (optional, 0..500)
+//   - sessionCount: int (optional, 0..500)
+//   - createdAt: timestamp | int (optional, immutable if set)
+//   - updatedAt: timestamp | int (optional)
+//   Delete: forbidden.
+//
+// Collection: /users/{uid}/weeklyChallenges/{challengeId}
+//   - id: string (optional, immutable if set, == challengeId)
+//   - userId: string (required, immutable, == uid)
+//   - weekKey: string (required, immutable, YYYY-Www)
+//   - challengeKey: string (optional, immutable if set, 1..80 chars)
+//   - title: string (required, 1..120 chars)
+//   - description: string (optional, 0..500 chars)
+//   - unit: string (optional, 'hours' | 'days' | 'count')
+//   - targetValue: number (required, 0..10000)
+//   - currentValue: number (required, 0..100000)
+//   - status: string (required, 'active' | 'completed' | 'missed')
+//   - xpReward: int (optional, 0..5000)
+//   - updatedAt: timestamp | int (optional)
+//   Delete: forbidden.
+//
+// Collection: /users/{uid}/achievements/{achievementId} [IMMUTABLE LEDGER]
+//   - id: string (optional, == achievementId)
+//   - userId: string (required, == uid)
+//   - achievementId: string (required, == achievementId)
+//   - title: string (optional, 1..120 chars)
+//   - description: string (optional, 0..500 chars)
+//   - xpReward: int (required, 0..5000)
+//   - unlockedAt: timestamp | int (required)
+//   Update & Delete: forbidden (once per achievementId via create semantics).
+//
+// Collection: /users/{uid}/rewardTransactions/{transactionId} [IMMUTABLE LEDGER]
+//   - id: string (required, == transactionId)
+//   - userId: string (required, == uid)
+//   - type: string (required, 'earn' | 'redeem')
+//   - amount: int (required, 1..5000)
+//   - source: string (required, enum matching type)
+//   - referenceId: string (optional, 0..160 chars)
+//   - description: string (required, 1..300 chars)
+//   - dateKey: YYYY-MM-DD (optional)
+//   - createdAt: timestamp | int (required)
+//   Update & Delete: forbidden.
+//
+// Collection: /users/{uid}/rewards/{rewardId}
+//   - id: string (optional, immutable if set, == rewardId)
+//   - userId: string (required, immutable, == uid)
+//   - title: string (required, 1..80 chars)
+//   - description: string (optional, 0..500 chars)
+//   - cost: int (required, 1..100000)
+//   - archived: bool (required)
+//   - createdAt: timestamp | int (optional, immutable if set)
+//   - updatedAt: timestamp | int (optional)
+//   Delete: allowed by owner.
+//
+// Collection: /users/{uid}/rewardRedemptions/{redemptionId} [IMMUTABLE LEDGER]
+//   - id: string (optional, == redemptionId)
+//   - userId: string (required, == uid)
+//   - rewardId: string (required, 1..120 chars)
+//   - rewardTitle: string (required, 1..80 chars)
+//   - cost: int (required, 1..100000)
+//   - redeemedAt: timestamp | int (required)
+//   Update & Delete: forbidden.
+//
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // -------------------------------------------------------------------------
+    // Default Deny Everything
+    // -------------------------------------------------------------------------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Core Auth & Validation Helpers
+    // -------------------------------------------------------------------------
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    function hasOnlyKeys(data, allowedKeys) {
+      return data.keys().hasOnly(allowedKeys);
+    }
+
+    function hasAllKeys(data, requiredKeys) {
+      return data.keys().hasAll(requiredKeys);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) || isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidOptionalNullableString(data, field, minLen, maxLen) {
+      return !(field in data) || data[field] == null || isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isValidIntRange(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    function isValidOptionalIntRange(data, field, minVal, maxVal) {
+      return !(field in data) || isValidIntRange(data[field], minVal, maxVal);
+    }
+
+    function isValidNumberRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isValidList(val, maxSize) {
+      return val is list && val.size() <= maxSize;
+    }
+
+    function isValidMap(val, maxSize) {
+      return val is map && val.size() <= maxSize;
+    }
+
+    // Accepts Firestore serverTimestamp() (`timestamp`) or epoch ms (`int` up to year 2100).
+    // Allowing epoch ms supports backup restores and offline-queued writes.
+    function isValidTimestampOrEpoch(val) {
+      return (val is timestamp) || (val is int && val >= 0 && val <= 4102444800000);
+    }
+
+    function isValidOptionalTimestampOrEpoch(data, field) {
+      return !(field in data) || isValidTimestampOrEpoch(data[field]);
+    }
+
+    function isValidDateKey(val) {
+      return val is string && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidWeekKey(val) {
+      return val is string && val.matches('^\\d{4}-W\\d{2}$');
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() >= 3
+        && email.size() <= 254
+        && email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidHexColor(val) {
+      return val is string
+        && val.matches('^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$');
+    }
+
+    function isValidDailyStatus(val) {
+      return val in ['achieved', 'missed', 'inactive'];
+    }
+
+    // Preserves immutable fields only when they already existed on the prior document.
+    function optionalImmutableUnchanged(field) {
+      return !(field in resource.data)
+        || ((field in request.resource.data) && request.resource.data[field] == resource.data[field]);
+    }
+
+    // -------------------------------------------------------------------------
+    // Domain Validators (called in BOTH create and update)
+    // -------------------------------------------------------------------------
+
+    function isValidUserProfile(data, uid) {
+      return hasOnlyKeys(data, [
+          'uid', 'email', 'displayName', 'examTargets', 'timezone', 'createdAt', 'updatedAt'
+        ])
+        && hasAllKeys(data, ['timezone', 'updatedAt'])
+        && (!('uid' in data) || data.uid == uid)
+        && (!('email' in data) || isValidEmail(data.email))
+        && isValidOptionalString(data, 'displayName', 1, 100)
+        && (!('examTargets' in data) || (
+          isValidList(data.examTargets, 20)
+          && (data.examTargets.size() == 0 || (data.examTargets[0] is string && data.examTargets[0].size() <= 80))
+        ))
+        && isValidString(data.timezone, 1, 64)
+        && isValidOptionalTimestampOrEpoch(data, 'createdAt')
+        && isValidTimestampOrEpoch(data.updatedAt);
+    }
+
+    function isValidGeneralSettings(data) {
+      return hasOnlyKeys(data, [
+          'dailyTargetMinutes', 'focusMinutes', 'breakMinutes',
+          'defaultMode', 'timezone', 'theme', 'strictMode', 'updatedAt'
+        ])
+        && hasAllKeys(data, [
+          'dailyTargetMinutes', 'focusMinutes', 'breakMinutes',
+          'defaultMode', 'timezone', 'theme', 'strictMode', 'updatedAt'
+        ])
+        && isValidIntRange(data.dailyTargetMinutes, 60, 1080)
+        && isValidIntRange(data.focusMinutes, 5, 180)
+        && isValidIntRange(data.breakMinutes, 1, 60)
+        && data.defaultMode in ['pomodoro', 'continuous']
+        && isValidString(data.timezone, 1, 64)
+        && data.theme in ['warm-dark', 'warm-light']
+        && data.strictMode is bool
+        && isValidTimestampOrEpoch(data.updatedAt);
+    }
+
+    function isValidRewardSettings(data) {
+      return hasOnlyKeys(data, [
+          'xpBalance', 'totalXpEarned', 'totalXpSpent', 'claimedChestDates', 'updatedAt'
+        ])
+        && hasAllKeys(data, [
+          'xpBalance', 'totalXpEarned', 'totalXpSpent', 'claimedChestDates', 'updatedAt'
+        ])
+        && isValidIntRange(data.xpBalance, 0, 10000000)
+        && isValidIntRange(data.totalXpEarned, 0, 10000000)
+        && isValidIntRange(data.totalXpSpent, 0, 10000000)
+        && data.totalXpEarned >= data.totalXpSpent
+        && data.xpBalance == data.totalXpEarned - data.totalXpSpent
+        && isValidList(data.claimedChestDates, 2000)
+        && (data.claimedChestDates.size() == 0 || isValidDateKey(data.claimedChestDates[0]))
+        && isValidTimestampOrEpoch(data.updatedAt);
+    }
+
+    function isValidSubject(data, subjectId, uid) {
+      return hasOnlyKeys(data, [
+          'id', 'userId', 'name', 'shortName', 'dailyTargetMinutes',
+          'color', 'archived', 'order', 'createdAt', 'updatedAt'
+        ])
+        && hasAllKeys(data, [
+          'userId', 'name', 'dailyTargetMinutes', 'color', 'archived', 'order'
+        ])
+        && (!('id' in data) || data.id == subjectId)
+        && data.userId == uid
+        && isValidString(data.name, 1, 80)
+        && isValidOptionalString(data, 'shortName', 1, 30)
+        && isValidIntRange(data.dailyTargetMinutes, 0, 720)
+        && isValidHexColor(data.color)
+        && data.archived is bool
+        && isValidIntRange(data.order, 0, 1000)
+        && isValidOptionalTimestampOrEpoch(data, 'createdAt')
+        && isValidOptionalTimestampOrEpoch(data, 'updatedAt');
+    }
+
+    function isValidStudySession(data, sessionId, uid) {
+      return hasOnlyKeys(data, [
+          'id', 'userId', 'subjectId', 'topic', 'scheduleBlockId', 'mode',
+          'startTime', 'endTime', 'pauseIntervals', 'focusedSeconds', 'breakSeconds',
+          'status', 'dateKeys', 'dateSegments', 'notes', 'reconciled',
+          'auditTrail', 'createdAt', 'updatedAt'
+        ])
+        && hasAllKeys(data, [
+          'userId', 'subjectId', 'mode', 'startTime', 'pauseIntervals',
+          'focusedSeconds', 'status', 'dateKeys', 'dateSegments'
+        ])
+        && (!('id' in data) || data.id == sessionId)
+        && data.userId == uid
+        && isValidString(data.subjectId, 1, 100)
+        && isValidOptionalString(data, 'topic', 0, 200)
+        && isValidOptionalNullableString(data, 'scheduleBlockId', 1, 120)
+        && data.mode in ['pomodoro', 'continuous']
+        && isValidNumberRange(data.startTime, 1, 4102444800000)
+        && (!('endTime' in data) || data.endTime == null || (
+          isValidNumberRange(data.endTime, 1, 4102444800000)
+          && data.endTime >= data.startTime
+        ))
+        && isValidList(data.pauseIntervals, 500)
+        && isValidIntRange(data.focusedSeconds, 0, 86400)
+        && isValidOptionalIntRange(data, 'breakSeconds', 0, 86400)
+        && data.status in ['running', 'paused', 'completed', 'cancelled', 'interrupted']
+        && isValidList(data.dateKeys, 10)
+        && (data.dateKeys.size() == 0 || isValidDateKey(data.dateKeys[0]))
+        && isValidMap(data.dateSegments, 10)
+        && isValidOptionalString(data, 'notes', 0, 4000)
+        && isValidOptionalBool(data, 'reconciled')
+        && (!('auditTrail' in data) || isValidList(data.auditTrail, 200))
+        && isValidOptionalTimestampOrEpoch(data, 'createdAt')
+        && isValidOptionalTimestampOrEpoch(data, 'updatedAt');
+    }
+
+    function completedSessionAuditPreserved() {
+      return resource.data.status != 'completed'
+        || (
+          ('auditTrail' in request.resource.data)
+          && request.resource.data.auditTrail is list
+          && request.resource.data.auditTrail.size() <= 200
+          && (!('auditTrail' in resource.data) || request.resource.data.auditTrail.size() >= resource.data.auditTrail.size())
+          && request.resource.data.startTime == resource.data.startTime
+        );
+    }
+
+    function isValidActiveSession(data, uid) {
+      return hasOnlyKeys(data, [
+          'sessionId', 'userId', 'subjectId', 'topic', 'scheduleBlockId', 'mode',
+          'pomodoroFocusMinutes', 'pomodoroBreakMinutes', 'phase', 'phaseStartedAt',
+          'phasePausedAt', 'phasePausedAccumulatedMs', 'sessionStartTime',
+          'pauseIntervals', 'completedBreakSeconds', 'completedPomodoros',
+          'lastHeartbeatAt', 'status', 'notes', 'updatedAt'
+        ])
+        && hasAllKeys(data, [
+          'sessionId', 'userId', 'subjectId', 'mode', 'pomodoroFocusMinutes',
+          'pomodoroBreakMinutes', 'phase', 'phaseStartedAt',
+          'phasePausedAccumulatedMs', 'sessionStartTime', 'pauseIntervals',
+          'completedBreakSeconds', 'completedPomodoros', 'lastHeartbeatAt',
+          'status', 'updatedAt'
+        ])
+        && isValidString(data.sessionId, 1, 120)
+        && data.userId == uid
+        && isValidString(data.subjectId, 1, 100)
+        && isValidOptionalString(data, 'topic', 0, 200)
+        && isValidOptionalNullableString(data, 'scheduleBlockId', 1, 120)
+        && data.mode in ['pomodoro', 'continuous']
+        && isValidIntRange(data.pomodoroFocusMinutes, 5, 180)
+        && isValidIntRange(data.pomodoroBreakMinutes, 1, 60)
+        && data.phase in ['focus', 'break']
+        && isValidNumberRange(data.phaseStartedAt, 1, 4102444800000)
+        && (!('phasePausedAt' in data) || data.phasePausedAt == null || isValidNumberRange(data.phasePausedAt, 0, 4102444800000))
+        && isValidNumberRange(data.phasePausedAccumulatedMs, 0, 86400000)
+        && isValidNumberRange(data.sessionStartTime, 1, 4102444800000)
+        && isValidList(data.pauseIntervals, 500)
+        && isValidIntRange(data.completedBreakSeconds, 0, 86400)
+        && isValidIntRange(data.completedPomodoros, 0, 100)
+        && isValidNumberRange(data.lastHeartbeatAt, 1, 4102444800000)
+        && data.status in ['running', 'paused']
+        && isValidOptionalString(data, 'notes', 0, 4000)
+        && isValidTimestampOrEpoch(data.updatedAt);
+    }
+
+    function isValidDailyStats(data, dateId, uid) {
+      return isValidDateKey(dateId)
+        && hasOnlyKeys(data, [
+          'id', 'userId', 'dateKey', 'focusedSeconds', 'targetMinutes',
+          'status', 'sessionCount', 'distractionCount', 'subjectSeconds', 'updatedAt'
+        ])
+        && hasAllKeys(data, [
+          'userId', 'dateKey', 'focusedSeconds', 'targetMinutes',
+          'status', 'sessionCount', 'distractionCount', 'subjectSeconds'
+        ])
+        && (!('id' in data) || data.id == dateId)
+        && data.userId == uid
+        && data.dateKey == dateId
+        && isValidIntRange(data.focusedSeconds, 0, 86400)
+        && isValidIntRange(data.targetMinutes, 60, 1080)
+        && isValidDailyStatus(data.status)
+        && isValidIntRange(data.sessionCount, 0, 500)
+        && isValidIntRange(data.distractionCount, 0, 500)
+        && isValidMap(data.subjectSeconds, 100)
+        && isValidOptionalTimestampOrEpoch(data, 'updatedAt');
+    }
+
+    function isValidScheduleBlock(data, scheduleId, uid) {
+      return hasOnlyKeys(data, [
+          'id', 'userId', 'subjectId', 'title', 'dateKey',
+          'startMinutes', 'endMinutes', 'originalStartMinutes', 'originalEndMinutes',
+          'originalDateKey', 'recurring', 'recurringTemplateId', 'status',
+          'completedSessionIds', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && hasAllKeys(data, [
+          'userId', 'subjectId', 'title', 'startMinutes', 'endMinutes', 'status', 'recurring'
+        ])
+        && (!('id' in data) || data.id == scheduleId)
+        && data.userId == uid
+        && isValidString(data.subjectId, 1, 100)
+        && isValidString(data.title, 1, 120)
+        && (!('dateKey' in data) || isValidDateKey(data.dateKey))
+        && isValidIntRange(data.startMinutes, 0, 1439)
+        && isValidIntRange(data.endMinutes, 1, 1440)
+        && data.endMinutes > data.startMinutes
+        && isValidOptionalIntRange(data, 'originalStartMinutes', 0, 1439)
+        && isValidOptionalIntRange(data, 'originalEndMinutes', 1, 1440)
+        && (!('originalStartMinutes' in data) || !('originalEndMinutes' in data) || data.originalEndMinutes > data.originalStartMinutes)
+        && (!('originalDateKey' in data) || isValidDateKey(data.originalDateKey))
+        && data.recurring is bool
+        && isValidOptionalNullableString(data, 'recurringTemplateId', 1, 120)
+        && data.status in ['upcoming', 'in_progress', 'completed', 'missed', 'rescheduled']
+        && (!('completedSessionIds' in data) || (
+          isValidList(data.completedSessionIds, 100)
+          && (data.completedSessionIds.size() == 0 || (data.completedSessionIds[0] is string && data.completedSessionIds[0].size() <= 120))
+        ))
+        && isValidOptionalString(data, 'notes', 0, 2000)
+        && isValidOptionalTimestampOrEpoch(data, 'createdAt')
+        && isValidOptionalTimestampOrEpoch(data, 'updatedAt');
+    }
+
+    function isValidDistraction(data, distractionId, uid) {
+      return hasOnlyKeys(data, [
+          'id', 'userId', 'category', 'dateKey', 'occurredAt',
+          'durationMinutes', 'note', 'createdAt'
+        ])
+        && hasAllKeys(data, [
+          'userId', 'category', 'dateKey', 'occurredAt', 'durationMinutes'
+        ])
+        && (!('id' in data) || data.id == distractionId)
+        && data.userId == uid
+        && isValidString(data.category, 1, 60)
+        && isValidDateKey(data.dateKey)
+        && isValidNumberRange(data.occurredAt, 1, 4102444800000)
+        && isValidIntRange(data.durationMinutes, 0, 720)
+        && isValidOptionalString(data, 'note', 0, 1000)
+        && isValidOptionalTimestampOrEpoch(data, 'createdAt');
+    }
+
+    function isValidDailyReview(data, dateId, uid) {
+      return isValidDateKey(dateId)
+        && hasOnlyKeys(data, [
+          'id', 'userId', 'dateKey', 'accomplished', 'timeWasted', 'improveTomorrow',
+          'verifiedFocusedSeconds', 'targetMinutes', 'targetStatus',
+          'distractionCount', 'sessionCount', 'createdAt', 'updatedAt'
+        ])
+        && hasAllKeys(data, [
+          'userId', 'dateKey', 'accomplished', 'timeWasted', 'improveTomorrow'
+        ])
+        && (!('id' in data) || data.id == dateId)
+        && data.userId == uid
+        && data.dateKey == dateId
+        && isValidString(data.accomplished, 0, 2000)
+        && isValidString(data.timeWasted, 0, 2000)
+        && isValidString(data.improveTomorrow, 0, 2000)
+        && isValidOptionalIntRange(data, 'verifiedFocusedSeconds', 0, 86400)
+        && isValidOptionalIntRange(data, 'targetMinutes', 60, 1080)
+        && (!('targetStatus' in data) || isValidDailyStatus(data.targetStatus))
+        && isValidOptionalIntRange(data, 'distractionCount', 0, 500)
+        && isValidOptionalIntRange(data, 'sessionCount', 0, 500)
+        && isValidOptionalTimestampOrEpoch(data, 'createdAt')
+        && isValidOptionalTimestampOrEpoch(data, 'updatedAt');
+    }
+
+    function isValidWeeklyChallenge(data, challengeId, uid) {
+      return hasOnlyKeys(data, [
+          'id', 'userId', 'weekKey', 'challengeKey', 'title', 'description',
+          'unit', 'targetValue', 'currentValue', 'status', 'xpReward', 'updatedAt'
+        ])
+        && hasAllKeys(data, [
+          'userId', 'weekKey', 'title', 'status', 'targetValue', 'currentValue'
+        ])
+        && (!('id' in data) || data.id == challengeId)
+        && data.userId == uid
+        && isValidWeekKey(data.weekKey)
+        && isValidOptionalString(data, 'challengeKey', 1, 80)
+        && isValidString(data.title, 1, 120)
+        && isValidOptionalString(data, 'description', 0, 500)
+        && (!('unit' in data) || data.unit in ['hours', 'days', 'count'])
+        && isValidNumberRange(data.targetValue, 0, 10000)
+        && isValidNumberRange(data.currentValue, 0, 100000)
+        && data.status in ['active', 'completed', 'missed']
+        && isValidOptionalIntRange(data, 'xpReward', 0, 5000)
+        && isValidOptionalTimestampOrEpoch(data, 'updatedAt');
+    }
+
+    function isValidAchievement(data, achievementId, uid) {
+      return hasOnlyKeys(data, [
+          'id', 'userId', 'achievementId', 'title', 'description', 'xpReward', 'unlockedAt'
+        ])
+        && hasAllKeys(data, ['userId', 'achievementId', 'xpReward', 'unlockedAt'])
+        && (!('id' in data) || data.id == achievementId)
+        && data.userId == uid
+        && data.achievementId == achievementId
+        && isValidOptionalString(data, 'title', 1, 120)
+        && isValidOptionalString(data, 'description', 0, 500)
+        && isValidIntRange(data.xpReward, 0, 5000)
+        && isValidTimestampOrEpoch(data.unlockedAt);
+    }
+
+    function isValidRewardTransaction(data, transactionId, uid) {
+      return hasOnlyKeys(data, [
+          'id', 'userId', 'type', 'amount', 'source',
+          'referenceId', 'description', 'dateKey', 'createdAt'
+        ])
+        && hasAllKeys(data, [
+          'id', 'userId', 'type', 'amount', 'source', 'description', 'createdAt'
+        ])
+        && data.id == transactionId
+        && data.userId == uid
+        && data.type in ['earn', 'redeem']
+        && isValidIntRange(data.amount, 1, 5000)
+        && data.source in [
+          'daily_tier_3h',
+          'daily_tier_6h',
+          'daily_tier_9h',
+          'daily_tier_12h',
+          'milestone_7_targets',
+          'milestone_30_targets',
+          'milestone_100h',
+          'milestone_500h',
+          'milestone_1000h',
+          'achievement',
+          'challenge',
+          'shop_redemption'
+        ]
+        && (
+          (data.type == 'redeem' && data.source == 'shop_redemption')
+          || (data.type == 'earn' && data.source != 'shop_redemption')
+        )
+        && isValidOptionalString(data, 'referenceId', 0, 160)
+        && isValidString(data.description, 1, 300)
+        && (!('dateKey' in data) || isValidDateKey(data.dateKey))
+        && isValidTimestampOrEpoch(data.createdAt);
+    }
+
+    function isValidPersonalReward(data, rewardId, uid) {
+      return hasOnlyKeys(data, [
+          'id', 'userId', 'title', 'description', 'cost', 'archived', 'createdAt', 'updatedAt'
+        ])
+        && hasAllKeys(data, ['userId', 'title', 'cost', 'archived'])
+        && (!('id' in data) || data.id == rewardId)
+        && data.userId == uid
+        && isValidString(data.title, 1, 80)
+        && isValidOptionalString(data, 'description', 0, 500)
+        && isValidIntRange(data.cost, 1, 100000)
+        && data.archived is bool
+        && isValidOptionalTimestampOrEpoch(data, 'createdAt')
+        && isValidOptionalTimestampOrEpoch(data, 'updatedAt');
+    }
+
+    function isValidRewardRedemption(data, redemptionId, uid) {
+      return hasOnlyKeys(data, [
+          'id', 'userId', 'rewardId', 'rewardTitle', 'cost', 'redeemedAt'
+        ])
+        && hasAllKeys(data, ['userId', 'rewardId', 'rewardTitle', 'cost', 'redeemedAt'])
+        && (!('id' in data) || data.id == redemptionId)
+        && data.userId == uid
+        && isValidString(data.rewardId, 1, 120)
+        && isValidString(data.rewardTitle, 1, 80)
+        && isValidIntRange(data.cost, 1, 100000)
+        && isValidTimestampOrEpoch(data.redeemedAt);
+    }
+
+    // -------------------------------------------------------------------------
+    // User Root Document (contains PII: email — owner-only read/write)
+    // -------------------------------------------------------------------------
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) && isValidUserProfile(request.resource.data, uid);
+      allow update: if isOwner(uid)
+        && isValidUserProfile(request.resource.data, uid)
+        && optionalImmutableUnchanged('uid')
+        && optionalImmutableUnchanged('createdAt');
+      allow delete: if false;
+
+      // Settings: only 'general' and 'rewardSettings' documents are permitted
+      match /settings/{settingId} {
+        allow read: if isOwner(uid) && settingId in ['general', 'rewardSettings'];
+        allow create: if isOwner(uid) && (
+          (settingId == 'general' && isValidGeneralSettings(request.resource.data))
+          || (settingId == 'rewardSettings' && isValidRewardSettings(request.resource.data))
+        );
+        allow update: if isOwner(uid) && (
+          (settingId == 'general' && isValidGeneralSettings(request.resource.data))
+          || (settingId == 'rewardSettings' && isValidRewardSettings(request.resource.data))
+        );
+        allow delete: if false;
+      }
+
+      // Subjects: full owner CRUD (delete permitted for clean backup/restore)
+      match /subjects/{subjectId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidSubject(request.resource.data, subjectId, uid);
+        allow update: if isOwner(uid)
+          && resource.data.userId == uid
+          && isValidSubject(request.resource.data, subjectId, uid)
+          && areImmutableFieldsUnchanged(['userId'])
+          && optionalImmutableUnchanged('id')
+          && optionalImmutableUnchanged('createdAt');
+        allow delete: if isOwner(uid) && resource.data.userId == uid;
+      }
+
+      // Study Sessions: history preserved (no delete); completed sessions preserve auditTrail
+      match /sessions/{sessionId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidStudySession(request.resource.data, sessionId, uid);
+        allow update: if isOwner(uid)
+          && resource.data.userId == uid
+          && isValidStudySession(request.resource.data, sessionId, uid)
+          && areImmutableFieldsUnchanged(['userId'])
+          && optionalImmutableUnchanged('id')
+          && optionalImmutableUnchanged('createdAt')
+          && completedSessionAuditPreserved();
+        allow delete: if false;
+      }
+
+      // Active Session Pointer: singleton 'current' doc; deletable when session ends
+      match /activeSession/{docId} {
+        allow read: if isOwner(uid) && docId == 'current';
+        allow create: if isOwner(uid) && docId == 'current'
+          && isValidActiveSession(request.resource.data, uid);
+        allow update: if isOwner(uid) && docId == 'current'
+          && resource.data.userId == uid
+          && isValidActiveSession(request.resource.data, uid)
+          && areImmutableFieldsUnchanged(['userId']);
+        allow delete: if isOwner(uid) && docId == 'current';
+      }
+
+      // Daily Stats: keyed strictly by YYYY-MM-DD; no delete
+      match /dailyStats/{dateId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidDailyStats(request.resource.data, dateId, uid);
+        allow update: if isOwner(uid)
+          && resource.data.userId == uid
+          && isValidDailyStats(request.resource.data, dateId, uid)
+          && areImmutableFieldsUnchanged(['userId', 'dateKey'])
+          && optionalImmutableUnchanged('id');
+        allow delete: if false;
+      }
+
+      // Schedules: full owner CRUD
+      match /schedules/{scheduleId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidScheduleBlock(request.resource.data, scheduleId, uid);
+        allow update: if isOwner(uid)
+          && resource.data.userId == uid
+          && isValidScheduleBlock(request.resource.data, scheduleId, uid)
+          && areImmutableFieldsUnchanged(['userId'])
+          && optionalImmutableUnchanged('id')
+          && optionalImmutableUnchanged('createdAt');
+        allow delete: if isOwner(uid) && resource.data.userId == uid;
+      }
+
+      // Distractions: full owner CRUD
+      match /distractions/{distractionId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidDistraction(request.resource.data, distractionId, uid);
+        allow update: if isOwner(uid)
+          && resource.data.userId == uid
+          && isValidDistraction(request.resource.data, distractionId, uid)
+          && areImmutableFieldsUnchanged(['userId'])
+          && optionalImmutableUnchanged('id')
+          && optionalImmutableUnchanged('createdAt');
+        allow delete: if isOwner(uid) && resource.data.userId == uid;
+      }
+
+      // Daily Reviews: keyed strictly by YYYY-MM-DD; no delete
+      match /reviews/{dateId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidDailyReview(request.resource.data, dateId, uid);
+        allow update: if isOwner(uid)
+          && resource.data.userId == uid
+          && isValidDailyReview(request.resource.data, dateId, uid)
+          && areImmutableFieldsUnchanged(['userId', 'dateKey'])
+          && optionalImmutableUnchanged('id')
+          && optionalImmutableUnchanged('createdAt');
+        allow delete: if false;
+      }
+
+      // Weekly Challenges: owner read/create/update; no delete
+      match /weeklyChallenges/{challengeId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidWeeklyChallenge(request.resource.data, challengeId, uid);
+        allow update: if isOwner(uid)
+          && resource.data.userId == uid
+          && isValidWeeklyChallenge(request.resource.data, challengeId, uid)
+          && areImmutableFieldsUnchanged(['userId', 'weekKey'])
+          && optionalImmutableUnchanged('id')
+          && optionalImmutableUnchanged('challengeKey');
+        allow delete: if false;
+      }
+
+      // Achievements: IMMUTABLE LEDGER (create once per achievementId; no update/delete)
+      match /achievements/{achievementId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidAchievement(request.resource.data, achievementId, uid);
+        allow update, delete: if false;
+      }
+
+      // Reward Transactions: IMMUTABLE LEDGER (append-only; no update/delete)
+      match /rewardTransactions/{transactionId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidRewardTransaction(request.resource.data, transactionId, uid);
+        allow update, delete: if false;
+      }
+
+      // Personal Rewards Catalog: full owner CRUD
+      match /rewards/{rewardId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidPersonalReward(request.resource.data, rewardId, uid);
+        allow update: if isOwner(uid)
+          && resource.data.userId == uid
+          && isValidPersonalReward(request.resource.data, rewardId, uid)
+          && areImmutableFieldsUnchanged(['userId'])
+          && optionalImmutableUnchanged('id')
+          && optionalImmutableUnchanged('createdAt');
+        allow delete: if isOwner(uid) && resource.data.userId == uid;
+      }
+
+      // Reward Redemptions: IMMUTABLE LEDGER (append-only; no update/delete)
+      match /rewardRedemptions/{redemptionId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidRewardRedemption(request.resource.data, redemptionId, uid);
+        allow update, delete: if false;
+      }
+    }
+  }
+}
