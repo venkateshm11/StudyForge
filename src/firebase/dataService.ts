@@ -135,17 +135,21 @@ export async function resilientDelete(
 
 /**
  * Replays IndexedDB pending sync items against Firestore with duplicate-write protection.
+ * For mutable docs that already exist, preserves immutable fields (createdAt, id, userId)
+ * so queued updates never stay permanently stuck on Firestore security rules.
  */
 export async function flushPendingSyncQueue(uid: string): Promise<{
   flushed: number;
   remaining: number;
   failed: boolean;
+  lastError?: string;
 }> {
   const queue = await getAllPendingSync();
   if (queue.length === 0) return { flushed: 0, remaining: 0, failed: false };
 
   let flushed = 0;
   let failed = false;
+  let lastError: string | undefined;
 
   for (const item of queue) {
     try {
@@ -153,6 +157,7 @@ export async function flushPendingSyncQueue(uid: string): Promise<{
       if (item.operation === 'delete') {
         await deleteDoc(ref);
       } else if (item.payload) {
+        const cleanPayload = stripUndefined(item.payload);
         // Immutable collections must never be overwritten via merge if doc already exists
         if (
           item.collection === 'rewardTransactions' ||
@@ -161,25 +166,44 @@ export async function flushPendingSyncQueue(uid: string): Promise<{
         ) {
           const existing = await getDoc(ref);
           if (!existing.exists()) {
-            await setDoc(ref, stripUndefined(item.payload));
+            await setDoc(ref, cleanPayload);
+          }
+        } else if (
+          item.collection === 'rewards' ||
+          item.collection === 'subjects' ||
+          item.collection === 'schedules' ||
+          item.collection === 'distractions' ||
+          item.collection === 'reviews' ||
+          item.collection === 'sessions' ||
+          item.collection === 'exams'
+        ) {
+          const existing = await getDoc(ref);
+          if (existing.exists()) {
+            // Preserve immutable createdAt / id / userId on existing docs so update rules pass
+            const existingData = existing.data() as Record<string, unknown>;
+            const safeUpdate: Record<string, unknown> = { ...cleanPayload };
+            if ('createdAt' in existingData) safeUpdate.createdAt = existingData.createdAt;
+            if ('id' in existingData) safeUpdate.id = existingData.id;
+            if ('userId' in existingData) safeUpdate.userId = existingData.userId;
+            await setDoc(ref, safeUpdate, { merge: true });
+          } else {
+            await setDoc(ref, cleanPayload, { merge: true });
           }
         } else {
-          await setDoc(ref, stripUndefined(item.payload), { merge: true });
+          await setDoc(ref, cleanPayload, { merge: true });
         }
       }
       await removePendingSync(item.id);
       flushed += 1;
     } catch (err) {
       failed = true;
-      await updatePendingSyncAttempt(
-        item.id,
-        err instanceof Error ? err.message : String(err)
-      );
+      lastError = err instanceof Error ? err.message : String(err);
+      await updatePendingSyncAttempt(item.id, lastError);
     }
   }
 
   const remaining = (await getAllPendingSync()).length;
-  return { flushed, remaining, failed };
+  return { flushed, remaining, failed, lastError };
 }
 
 /**

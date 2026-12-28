@@ -303,6 +303,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPendingSyncCount(result.remaining);
     if (result.failed) {
       setSyncState('error');
+      if (result.lastError) {
+        pushToast({
+          title: 'Sync failed',
+          description: `${result.remaining} item${result.remaining === 1 ? '' : 's'} pending: ${result.lastError}`,
+          tone: 'danger',
+        });
+      }
     } else {
       setSyncState('synced');
       if (result.flushed > 0) {
