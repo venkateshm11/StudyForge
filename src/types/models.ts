@@ -238,6 +238,20 @@ export interface RewardRedemption {
   redeemedAt: number;
 }
 
+export type ExamStage = 'prelims' | 'mains' | 'interview' | 'other';
+
+export interface ExamDate {
+  id: string;
+  userId: string;
+  name: string;
+  stage: ExamStage;
+  examDate: string; // YYYY-MM-DD
+  notes: string;
+  color: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface PendingSyncItem {
   id: string;
   collection: string;
@@ -267,6 +281,7 @@ export interface StudyForgeBackup {
   rewardTransactions: RewardTransaction[];
   rewards: PersonalReward[];
   rewardRedemptions: RewardRedemption[];
+  exams?: ExamDate[];
 }
 
 // Zod schema for validating imported JSON backups before touching Firestore
@@ -303,4 +318,5 @@ export const backupSchema = z.object({
   rewardTransactions: z.array(z.record(z.unknown())),
   rewards: z.array(z.record(z.unknown())),
   rewardRedemptions: z.array(z.record(z.unknown())),
+  exams: z.array(z.record(z.unknown())).optional().default([]),
 });

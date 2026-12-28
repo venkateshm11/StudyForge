@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   Timer,
   CalendarClock,
+  CalendarDays,
   BarChart3,
   History,
   Settings,
@@ -116,6 +117,20 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               Accountability
             </div>
             <NavLink
+              to="/exams"
+              className={({ isActive }) =>
+                cn(
+                  'flex items-center gap-3 px-3 py-2 rounded-[5px] text-sm font-medium transition-colors border',
+                  isActive
+                    ? 'bg-[var(--bg-panel)] text-[#D9A65B] border-[var(--border-strong)]'
+                    : 'text-[var(--text-secondary)] border-transparent hover:bg-[var(--bg-panel)]/60 hover:text-[var(--text-primary)]'
+                )
+              }
+            >
+              <CalendarDays className="h-4 w-4 shrink-0" />
+              <span>Exam Calendar</span>
+            </NavLink>
+            <NavLink
               to="/rewards"
               className={({ isActive }) =>
                 cn(
@@ -220,6 +235,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             >
               <AlertOctagon className="h-4 w-4" />
             </button>
+            <NavLink
+              to="/exams"
+              aria-label="Exam Calendar"
+              className="p-1.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[#D9A65B]"
+            >
+              <CalendarDays className="h-4 w-4" />
+            </NavLink>
             <NavLink
               to="/rewards"
               aria-label="Rewards"

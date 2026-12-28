@@ -18,6 +18,7 @@ import { AnalyticsPage } from './pages/AnalyticsPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { RewardsPage } from './pages/RewardsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { ExamCalendarPage } from './pages/ExamCalendarPage';
 
 const AuthenticatedApp: React.FC = () => {
   const { user, loading } = useAuth();
@@ -50,6 +51,7 @@ const AuthenticatedApp: React.FC = () => {
           <Route path="/analytics" element={<AnalyticsPage />} />
           <Route path="/history" element={<HistoryPage />} />
           <Route path="/rewards" element={<RewardsPage />} />
+          <Route path="/exams" element={<ExamCalendarPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

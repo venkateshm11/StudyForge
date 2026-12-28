@@ -232,6 +232,18 @@ rules_version = '2';
 //   - redeemedAt: timestamp | int (required)
 //   Update & Delete: forbidden.
 //
+// Collection: /users/{uid}/exams/{examId}
+//   - id: string (required, immutable if set, == examId, 1..120 chars)
+//   - userId: string (required, immutable, == uid)
+//   - name: string (required, 1..80 chars)
+//   - stage: string (required, 'prelims' | 'mains' | 'interview' | 'other')
+//   - examDate: YYYY-MM-DD (required)
+//   - notes: string (optional, 0..1000 chars)
+//   - color: string (required, hex color #RGB/#RRGGBB/#RRGGBBAA)
+//   - createdAt: timestamp | int (required, immutable if set)
+//   - updatedAt: timestamp | int (required)
+//   Delete: allowed by owner.
+//
 // =============================================================================
 
 service cloud.firestore {
@@ -704,6 +716,28 @@ service cloud.firestore {
         && isValidTimestampOrEpoch(data.redeemedAt);
     }
 
+    function isValidExamDate(data, examId, uid) {
+      return hasOnlyKeys(data, [
+          'id', 'userId', 'name', 'stage', 'examDate',
+          'notes', 'color', 'createdAt', 'updatedAt'
+        ])
+        && hasAllKeys(data, [
+          'id', 'userId', 'name', 'stage', 'examDate',
+          'color', 'createdAt', 'updatedAt'
+        ])
+        && isValidString(data.id, 1, 120)
+        && data.id == examId
+        && data.userId is string
+        && data.userId == uid
+        && isValidString(data.name, 1, 80)
+        && data.stage in ['prelims', 'mains', 'interview', 'other']
+        && isValidDateKey(data.examDate)
+        && isValidHexColor(data.color)
+        && isValidOptionalString(data, 'notes', 0, 1000)
+        && isValidTimestampOrEpoch(data.createdAt)
+        && isValidTimestampOrEpoch(data.updatedAt);
+    }
+
     // -------------------------------------------------------------------------
     // User Root Document (contains PII: email — owner-only read/write)
     // -------------------------------------------------------------------------
@@ -865,6 +899,19 @@ service cloud.firestore {
         allow read: if isOwner(uid);
         allow create: if isOwner(uid) && isValidRewardRedemption(request.resource.data, redemptionId, uid);
         allow update, delete: if false;
+      }
+
+      // Exam Dates: full owner CRUD
+      match /exams/{examId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidExamDate(request.resource.data, examId, uid);
+        allow update: if isOwner(uid)
+          && resource.data.userId == uid
+          && isValidExamDate(request.resource.data, examId, uid)
+          && areImmutableFieldsUnchanged(['userId'])
+          && optionalImmutableUnchanged('id')
+          && optionalImmutableUnchanged('createdAt');
+        allow delete: if isOwner(uid) && resource.data.userId == uid;
       }
     }
   }

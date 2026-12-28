@@ -29,6 +29,7 @@ import type {
   DailyReview,
   DailyStats,
   DistractionRecord,
+  ExamDate,
   GeneralSettings,
   PendingSyncItem,
   PersonalReward,
@@ -241,6 +242,7 @@ export interface UserDataSubscriptions {
   onTransactions: (items: RewardTransaction[]) => void;
   onRewards: (items: PersonalReward[]) => void;
   onRedemptions: (items: RewardRedemption[]) => void;
+  onExams: (items: ExamDate[]) => void;
   onRemoteActiveTimer: (timer: ActiveTimerState | null) => void;
   onError: (err: Error) => void;
 }
@@ -389,6 +391,18 @@ export function subscribeAllUserData(uid: string, handlers: UserDataSubscription
   );
   unsubs.push(
     onSnapshot(
+      subCol(uid, 'exams'),
+      (snap) =>
+        handlers.onExams(
+          snap.docs
+            .map((d) => d.data() as ExamDate)
+            .sort((a, b) => a.examDate.localeCompare(b.examDate))
+        ),
+      handleErr
+    )
+  );
+  unsubs.push(
+    onSnapshot(
       subDoc(uid, 'activeSession', 'current'),
       (snap) => handlers.onRemoteActiveTimer(snap.exists() ? (snap.data() as ActiveTimerState) : null),
       handleErr
@@ -445,6 +459,12 @@ export const savePersonalReward = (uid: string, reward: PersonalReward) =>
 
 export const deletePersonalReward = (uid: string, id: string) =>
   resilientDelete(uid, 'rewards', id);
+
+export const saveExamDate = (uid: string, exam: ExamDate) =>
+  resilientSet(uid, 'exams', exam.id, { ...exam, userId: uid, updatedAt: Date.now() });
+
+export const deleteExamDate = (uid: string, id: string) =>
+  resilientDelete(uid, 'exams', id);
 
 export const saveWeeklyChallengesBatch = async (uid: string, challenges: WeeklyChallenge[]) => {
   const fbDb = getDb();
@@ -612,6 +632,9 @@ export async function restoreBackupToFirestore(uid: string, backup: StudyForgeBa
   pushCollection('rewardTransactions', backup.rewardTransactions as unknown as Array<Record<string, unknown>>);
   pushCollection('rewards', backup.rewards as unknown as Array<Record<string, unknown>>);
   pushCollection('rewardRedemptions', backup.rewardRedemptions as unknown as Array<Record<string, unknown>>);
+  if (Array.isArray(backup.exams)) {
+    pushCollection('exams', backup.exams as unknown as Array<Record<string, unknown>>);
+  }
 
   const CHUNK_SIZE = 380;
   for (let i = 0; i < ops.length; i += CHUNK_SIZE) {

@@ -41,6 +41,7 @@ import {
 import {
   commitRewardBatchAtomic,
   deleteDistraction,
+  deleteExamDate,
   deletePersonalReward,
   deleteScheduleBlock,
   flushPendingSyncQueue,
@@ -49,6 +50,7 @@ import {
   saveDailyReview,
   saveDailyStatsDoc,
   saveDistraction,
+  saveExamDate,
   saveGeneralSettings,
   savePersonalReward,
   saveRemoteActiveTimer,
@@ -67,6 +69,7 @@ import type {
   DailyReview,
   DailyStats,
   DistractionRecord,
+  ExamDate,
   FocusMode,
   GeneralSettings,
   PersonalReward,
@@ -125,6 +128,7 @@ interface AppContextValue {
   transactions: RewardTransaction[];
   rewards: PersonalReward[];
   redemptions: RewardRedemption[];
+  exams: ExamDate[];
   streaks: StreakSummary;
   levelProgress: LevelProgress;
   xpBalances: { xpBalance: number; totalXpEarned: number; totalXpSpent: number };
@@ -180,6 +184,8 @@ interface AppContextValue {
   removePersonalReward: (id: string) => Promise<void>;
   redeemReward: (reward: PersonalReward) => Promise<void>;
   markChestClaimed: (dateKey: string) => Promise<void>;
+  upsertExam: (exam: ExamDate) => Promise<void>;
+  removeExam: (id: string) => Promise<void>;
 
   // Sync & Backup
   retrySync: () => Promise<void>;
@@ -221,6 +227,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [transactions, setTransactions] = useState<RewardTransaction[]>([]);
   const [rewards, setRewards] = useState<PersonalReward[]>([]);
   const [redemptions, setRedemptions] = useState<RewardRedemption[]>([]);
+  const [exams, setExams] = useState<ExamDate[]>([]);
 
   const [activeTimer, setActiveTimer] = useState<ActiveTimerState | null>(null);
   const [interruptionPrompt, setInterruptionPrompt] = useState<InterruptionPromptState | null>(null);
@@ -343,6 +350,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setTransactions([]);
       setRewards([]);
       setRedemptions([]);
+      setExams([]);
       setActiveTimer(null);
       setInterruptionPrompt(null);
       timerRecoveryCheckedRef.current = null;
@@ -390,6 +398,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       onTransactions: setTransactions,
       onRewards: setRewards,
       onRedemptions: setRedemptions,
+      onExams: setExams,
       onRemoteActiveTimer: (remote) => {
         setActiveTimer((currentLocal) => {
           if (!currentLocal && remote) {
@@ -1200,6 +1209,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [user, rewardSettings]
   );
 
+  const upsertExam = useCallback(
+    async (exam: ExamDate) => {
+      if (!user) return;
+      await saveExamDate(user.uid, { ...exam, userId: user.uid, updatedAt: Date.now() });
+      pushToast({ title: 'Exam date saved', description: `${exam.name} added to your calendar.`, tone: 'success' });
+    },
+    [user, pushToast]
+  );
+
+  const removeExam = useCallback(
+    async (id: string) => {
+      if (!user) return;
+      await deleteExamDate(user.uid, id);
+      pushToast({ title: 'Exam date removed', tone: 'neutral' });
+    },
+    [user, pushToast]
+  );
+
   // Sync weekly challenges quietly when user is online and values change
   useEffect(() => {
     if (!user || !dataReady || !navigator.onLine || weeklyChallenges.length === 0) return;
@@ -1234,6 +1261,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       rewardTransactions: transactions,
       rewards,
       rewardRedemptions: redemptions,
+      exams,
     };
   }, [
     timezone,
@@ -1251,6 +1279,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     transactions,
     rewards,
     redemptions,
+    exams,
   ]);
 
   const restoreBackup = useCallback(
@@ -1295,6 +1324,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     transactions,
     rewards,
     redemptions,
+    exams,
     streaks,
     levelProgress,
     xpBalances,
@@ -1323,6 +1353,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     removePersonalReward,
     redeemReward,
     markChestClaimed,
+    upsertExam,
+    removeExam,
     retrySync,
     buildBackupSnapshot,
     restoreBackup,

@@ -12,6 +12,7 @@ import {
   ClipboardCheck,
   Gift,
   BookOpen,
+  CalendarDays,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import {
@@ -24,10 +25,12 @@ import {
   SectionTitle,
 } from '../components/ui/Primitives';
 import {
+  diffDateKeys,
   formatDurationHM,
   formatDurationHMS,
   formatMinutesTo12h,
   formatReadableDate,
+  formatShortDate,
   formatTimeFromMs,
   formatWeekdayShort,
   getGreeting,
@@ -57,6 +60,7 @@ export const DashboardPage: React.FC = () => {
     xpBalances,
     achievements,
     rewardSettings,
+    exams,
     setDistractionModalOpen,
     setReviewModalOpen,
     openMissionCelebration,
@@ -115,6 +119,17 @@ export const DashboardPage: React.FC = () => {
   const subjectMap = useMemo(() => new Map(subjects.map((s) => [s.id, s])), [subjects]);
   const chestUnclaimed = targetAchieved && !rewardSettings.claimedChestDates.includes(todayKey);
 
+  const upcomingExams = useMemo(
+    () =>
+      exams
+        .filter((e) => e.examDate >= todayKey)
+        .sort((a, b) => a.examDate.localeCompare(b.examDate))
+        .slice(0, 4),
+    [exams, todayKey]
+  );
+  const nearestExam = upcomingExams[0] ?? null;
+  const nearestDaysLeft = nearestExam ? diffDateKeys(todayKey, nearestExam.examDate) : null;
+
   return (
     <div className="space-y-6 animate-sf-fade-in">
       {/* Top Greeting & Primary Action */}
@@ -157,6 +172,90 @@ export const DashboardPage: React.FC = () => {
           </Button>
         </div>
       </div>
+
+      {/* Daily Exam Countdown Banner — keeps upcoming deadlines top of mind every day */}
+      {nearestExam && nearestDaysLeft !== null ? (
+        <Card
+          accent
+          className={`p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+            nearestDaysLeft <= 7 ? 'bg-[#362222] border-[#B85C5C]' : 'bg-[var(--bg-panel)]'
+          }`}
+        >
+          <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+            <div
+              className={`h-11 w-11 rounded-[6px] border flex flex-col items-center justify-center shrink-0 ${
+                nearestDaysLeft <= 7
+                  ? 'bg-[#191B20] border-[#B85C5C] text-[#E09A9A]'
+                  : 'bg-[#3B3124] border-[#D9A65B] text-[#D9A65B]'
+              }`}
+            >
+              <span className="text-sm font-mono font-bold tabular-nums leading-none">
+                {nearestDaysLeft === 0 ? 'NOW' : `${nearestDaysLeft}d`}
+              </span>
+              <span className="text-[9px] uppercase tracking-wider mt-0.5">
+                {nearestDaysLeft === 0 ? 'today' : 'left'}
+              </span>
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#D9A65B]">
+                  Next Exam Countdown
+                </span>
+                <Badge tone={nearestDaysLeft <= 7 ? 'danger' : 'gold'}>
+                  {nearestExam.stage}
+                </Badge>
+              </div>
+              <div className="text-sm sm:text-base font-semibold text-[var(--text-primary)] truncate mt-0.5">
+                {nearestExam.name} — {formatShortDate(nearestExam.examDate)}
+              </div>
+              <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                {nearestDaysLeft === 0
+                  ? 'Exam day is here. Trust your preparation.'
+                  : nearestDaysLeft === 1
+                    ? 'Tomorrow is the exam. Protect sleep and revise key notes.'
+                    : `${Math.round(nearestDaysLeft * (settings.dailyTargetMinutes / 60))} focused hours available before exam day. Make today count.`}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {upcomingExams.slice(1, 4).map((ex) => {
+              const dl = diffDateKeys(todayKey, ex.examDate);
+              return (
+                <button
+                  key={ex.id}
+                  type="button"
+                  onClick={() => navigate('/exams')}
+                  className="px-2.5 py-1.5 bg-[var(--bg-input)] border border-[var(--border-subtle)] hover:border-[#D9A65B] rounded-[5px] text-left cursor-pointer transition-colors"
+                >
+                  <div className="text-[10px] text-[var(--text-muted)] truncate max-w-[100px]">
+                    {ex.name}
+                  </div>
+                  <div className="text-xs font-mono font-semibold tabular-nums text-[#D9A65B]">
+                    {dl === 0 ? 'TODAY' : `${dl}d left`}
+                  </div>
+                </button>
+              );
+            })}
+            <Button variant="secondary" size="sm" onClick={() => navigate('/exams')}>
+              <CalendarDays className="h-3.5 w-3.5 text-[#D9A65B]" />
+              Calendar
+            </Button>
+          </div>
+        </Card>
+      ) : (
+        <Card className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs text-[var(--text-secondary)]">
+            <CalendarDays className="h-4 w-4 text-[#D9A65B] shrink-0" />
+            <span>
+              Add your upcoming banking exam dates to see a daily countdown right here for extra focus.
+            </span>
+          </div>
+          <Button variant="secondary" size="sm" onClick={() => navigate('/exams')} className="shrink-0">
+            Set Exam Dates
+          </Button>
+        </Card>
+      )}
 
       {/* Claimable Golden Reward Chest Banner (only when daily 12h target achieved) */}
       {chestUnclaimed && (
